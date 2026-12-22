@@ -100,6 +100,13 @@ final class Store extends SQLiteOpenHelper {
         } finally { db.endTransaction(); }
     }
 
+    /** True when nothing was entered yet. */
+    synchronized boolean empty() {
+        try (Cursor c = getReadableDatabase().rawQuery("SELECT (SELECT count(*) FROM patient) + (SELECT count(*) FROM papers)", null)) {
+            return c.moveToFirst() && c.getLong(0) == 0;
+        }
+    }
+
     File photos() {
         File d = new File(ctx.getFilesDir(), "photos");
         d.mkdirs();

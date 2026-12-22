@@ -102,9 +102,24 @@ public final class MainActivity extends Activity {
         });
         web.addJavascriptInterface(new Bridge(), "Native");
         bars(night());
-        web.loadUrl("file:///android_asset/index.html");
+        firstRecords(() -> web.loadUrl("file:///android_asset/index.html"));
         if (Build.VERSION.SDK_INT >= 33)
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(0, this::back);
+    }
+
+    /** A family build carries the records (assets/records.zip). They are opened once, and never over records already on the phone. */
+    private void firstRecords(Runnable then) {
+        if (getPreferences(MODE_PRIVATE).getBoolean("opened", false)) { then.run(); return; }
+        work.execute(() -> {
+            boolean ok = true;
+            try (InputStream in = getAssets().open("records.zip")) {
+                if (store.empty()) store.restore(in);
+            } catch (java.io.FileNotFoundException none) {
+                // the public build has no records inside
+            } catch (Exception e) { ok = false; }
+            if (ok) getPreferences(MODE_PRIVATE).edit().putBoolean("opened", true).apply();
+            runOnUiThread(() -> { if (!isDestroyed()) then.run(); });
+        });
     }
 
     @Override protected void onDestroy() {
@@ -347,6 +362,27 @@ public final class MainActivity extends Activity {
         @JavascriptInterface public void print(String title) {
             runOnUiThread(() -> ((PrintManager) getSystemService(PRINT_SERVICE)).print(title, web.createPrintDocumentAdapter(title),
                     new PrintAttributes.Builder().setMediaSize(PrintAttributes.MediaSize.ISO_A4).setMinMargins(PrintAttributes.Margins.NO_MARGINS).build()));
+        }
+
+        /** Hands one PDF to the app the person chooses. */
+        @JavascriptInterface public void share(String name, String base64) {
+            work.execute(() -> {
+                try {
+                    if (!name.matches("[A-Za-z0-9_-]{1,60}\\.pdf")) return;
+                    File d = new File(getCacheDir(), "share");
+                    Store.wipe(d);
+                    d.mkdirs();
+                    File f = new File(d, name);
+                    try (OutputStream o = new FileOutputStream(f)) { o.write(Base64.decode(base64, Base64.DEFAULT)); }
+                    Uri u = FileProvider.getUriForFile(MainActivity.this, "tn.family.healthpapers.files", f);
+                    Intent i = new Intent(Intent.ACTION_SEND).setType("application/pdf").putExtra(Intent.EXTRA_STREAM, u)
+                            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    i.setClipData(ClipData.newRawUri("", u));
+                    runOnUiThread(() -> { if (!isDestroyed()) startActivity(Intent.createChooser(i, null)); });
+                } catch (IOException e) {
+                    runOnUiThread(() -> Toast.makeText(MainActivity.this, String.valueOf(e.getMessage()), Toast.LENGTH_LONG).show());
+                }
+            });
         }
 
         @JavascriptInterface public void export(String name) {
