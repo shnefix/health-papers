@@ -1,0 +1,19 @@
+# Medical records and anything made from them never go into git
+photos/
+data/
+mockup/
+release/
+tools/make_records.py
+*.zip
+*.db
+*.jpg
+*.jpeg
+
+# This computer only
+.claude/
+.gradle/
+build/
+local.properties
+*.apk
+*.jks
+*.keystore

@@ -1,0 +1,11 @@
+CREATE TABLE patient(id INTEGER PRIMARY KEY, name TEXT, also TEXT, birth TEXT, blood TEXT);
+CREATE TABLE papers(id INTEGER PRIMARY KEY, kind TEXT NOT NULL, date TEXT, time TEXT, place TEXT, doctor TEXT, title TEXT, title_fr TEXT, organ TEXT, body TEXT, body_fr TEXT);
+CREATE TABLE photos(id INTEGER PRIMARY KEY, paper_id INTEGER NOT NULL REFERENCES papers(id) ON DELETE CASCADE, name TEXT NOT NULL, pos INTEGER);
+CREATE TABLE results(id INTEGER PRIMARY KEY, paper_id INTEGER NOT NULL REFERENCES papers(id) ON DELETE CASCADE, code TEXT NOT NULL, value REAL NOT NULL, op TEXT DEFAULT '', low REAL, high REAL, photo TEXT, quoted INTEGER DEFAULT 0);
+CREATE TABLE cultures(id INTEGER PRIMARY KEY, paper_id INTEGER NOT NULL REFERENCES papers(id) ON DELETE CASCADE, germ TEXT, esbl INTEGER DEFAULT 0, note TEXT, note_fr TEXT, photo TEXT);
+CREATE TABLE antibiotics(id INTEGER PRIMARY KEY, culture_id INTEGER NOT NULL REFERENCES cultures(id) ON DELETE CASCADE, name TEXT NOT NULL, result TEXT NOT NULL);
+CREATE TABLE medicines(id INTEGER PRIMARY KEY, name TEXT NOT NULL, dose TEXT, times TEXT DEFAULT '', why TEXT, why_fr TEXT, status TEXT DEFAULT 'taking', remark TEXT, remark_fr TEXT);
+CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT);
+CREATE INDEX results_code ON results(code);
+CREATE INDEX results_paper ON results(paper_id);
+CREATE INDEX photos_paper ON photos(paper_id);
