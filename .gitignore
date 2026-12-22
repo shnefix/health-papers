@@ -8,6 +8,8 @@ tools/make_records.py
 *.db
 *.jpg
 *.jpeg
+# App pictures for the README, made with an invented person
+!docs/*.jpg
 
 # This computer only
 .claude/
