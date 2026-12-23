@@ -6,6 +6,8 @@ import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.Intent;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
@@ -19,6 +21,7 @@ import android.os.Bundle;
 import android.print.PrintAttributes;
 import android.print.PrintManager;
 import android.provider.MediaStore;
+import android.provider.Settings;
 import android.util.Base64;
 import android.view.View;
 import android.view.Window;
@@ -44,11 +47,13 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -56,6 +61,13 @@ import org.json.JSONObject;
 public final class MainActivity extends Activity {
     private static final int CAMERA = 1, PICK = 2, EXPORT = 3, IMPORT = 4, LONG_SIDE = 2400;
     private final ExecutorService work = Executors.newSingleThreadExecutor();
+    /** Downloads run beside the other work, so photos can be read meanwhile. */
+    private final ExecutorService net = Executors.newSingleThreadExecutor();
+    private volatile Updater.Offer offer;
+    private volatile AtomicBoolean stop = new AtomicBoolean();
+    /** Android opens the installer only from an app on screen: a finished download waits here until then. */
+    private File toInstall;
+    private boolean onScreen;
     private Store store;
     private WebView web;
     private FrameLayout root;
@@ -122,7 +134,33 @@ public final class MainActivity extends Activity {
         });
     }
 
+    @Override protected void onResume() {
+        super.onResume();
+        onScreen = true;
+        if (toInstall != null) install(toInstall);
+    }
+
+    @Override protected void onPause() {
+        onScreen = false;
+        super.onPause();
+    }
+
+    private void install(File apk) {
+        toInstall = onScreen || stop.get() ? null : apk;
+        if (!onScreen || stop.get()) return;
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW)
+                    .setDataAndType(FileProvider.getUriForFile(this, "tn.family.healthpapers.files", apk), "application/vnd.android.package-archive")
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
+            call("App.update", "ready", 0, 0);
+        } catch (ActivityNotFoundException e) { call("App.update", "wrong", 0, 0); }
+    }
+
+    private PackageInfo version() throws PackageManager.NameNotFoundException { return getPackageManager().getPackageInfo(getPackageName(), 0); }
+
     @Override protected void onDestroy() {
+        stop.set(true);
+        net.shutdown();
         work.shutdown();
         if (reader != null) reader.close();
         web.destroy();
@@ -270,10 +308,10 @@ public final class MainActivity extends Activity {
         }
     }
 
-    /** Only the page inside this app can call these: it loads no other page and has no internet. */
+    /** Only the page inside this app can call these: it loads no other page and nothing from the internet. */
     private final class Bridge {
         @JavascriptInterface public String info() {
-            try { return new JSONObject().put("lang", Locale.getDefault().getLanguage()).put("dark", night()).toString(); }
+            try { return new JSONObject().put("lang", Locale.getDefault().getLanguage()).put("dark", night()).put("version", version().versionName).toString(); }
             catch (Exception e) { return "{}"; }
         }
 
@@ -308,6 +346,21 @@ public final class MainActivity extends Activity {
                 }
                 return "data:image/jpeg;base64," + Base64.encodeToString(b, Base64.NO_WRAP);
             } catch (Exception | OutOfMemoryError e) { return ""; }
+        }
+
+        /** The list of box photos inside a family build, or an empty list in the public one. */
+        @JavascriptInterface public String boxes() {
+            try (InputStream in = getAssets().open("boxes/boxes.json")) { return new String(Store.readAll(in), StandardCharsets.UTF_8); }
+            catch (IOException none) { return "{}"; }
+        }
+
+        /** Copies one box photo from the app into the photo folder. */
+        @JavascriptInterface public boolean addBox(String name) {
+            try {
+                File f = store.photo(name), t = new File(f.getPath() + ".tmp");
+                try (InputStream in = getAssets().open("boxes/" + name); OutputStream o = new FileOutputStream(t)) { Store.copy(in, o); }
+                return t.renameTo(f);
+            } catch (IOException | RuntimeException e) { return false; }
         }
 
         @JavascriptInterface public void deletePhoto(String name) { work.execute(() -> store.photo(name).delete()); }
@@ -392,6 +445,65 @@ public final class MainActivity extends Activity {
         @JavascriptInterface public void restore() {
             runOnUiThread(() -> open(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), IMPORT));
         }
+
+        /** Looks for a new version. Answers with the offer, {} when there is none, or {error}. */
+        @JavascriptInterface public void checkUpdate(int id) {
+            net.execute(() -> {
+                JSONObject r = new JSONObject();
+                try {
+                    Updater.Offer o = Updater.check(Updater.REPO, version().versionName, Build.SUPPORTED_ABIS);
+                    offer = o;
+                    if (o == null) Store.wipe(new File(getCacheDir(), "updates"));
+                    else r.put("version", o.version).put("size", o.size).put("date", o.date).put("changes", o.changes);
+                } catch (Exception e) {
+                    try { r.put("error", e instanceof Updater.Problem ? ((Updater.Problem) e).code : 0); } catch (org.json.JSONException ignored) { }
+                }
+                call("App.done", id, r);
+            });
+        }
+
+        /** Downloads the version that was offered, then opens Android's installer, which asks the person to confirm. */
+        @JavascriptInterface public void getUpdate() {
+            Updater.Offer o = offer;
+            if (o == null) return;
+            if (Build.VERSION.SDK_INT >= 26 && !getPackageManager().canRequestPackageInstalls()) {
+                call("App.update", "allow", 0, 0);
+                runOnUiThread(() -> {
+                    try { startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName()))); }
+                    catch (ActivityNotFoundException ignored) { }
+                });
+                return;
+            }
+            AtomicBoolean mine = new AtomicBoolean();
+            stop.set(true);
+            stop = mine;
+            net.execute(() -> {
+                try {
+                    File d = new File(getCacheDir(), "updates"), f = new File(d, "health-papers-" + o.version + ".apk");
+                    d.mkdirs();
+                    File[] old = d.listFiles();
+                    if (old != null) for (File x : old) if (!x.equals(f)) x.delete();
+                    long[] told = {0};
+                    Updater.download(o, f, mine, (done, total) -> {
+                        long now = System.currentTimeMillis();
+                        if (now - told[0] < 250 && done < total) return;
+                        told[0] = now;
+                        call("App.update", "down", done, total);
+                    });
+                    PackageInfo p = getPackageManager().getPackageArchiveInfo(f.getPath(), 0);
+                    if (p == null || !p.packageName.equals(getPackageName()) || p.versionCode <= version().versionCode) {
+                        f.delete();
+                        throw new Updater.Problem("wrong", 0);
+                    }
+                    if (!mine.get()) runOnUiThread(() -> { if (!isDestroyed()) install(f); });
+                } catch (Exception e) {
+                    if (mine.get()) return;
+                    call("App.update", e instanceof Updater.Problem ? e.getMessage() : "cut", e instanceof Updater.Problem ? ((Updater.Problem) e).code : 0, 0);
+                }
+            });
+        }
+
+        @JavascriptInterface public void stopUpdate() { stop.set(true); }
 
         @JavascriptInterface public void bars(boolean dark) { runOnUiThread(() -> MainActivity.this.bars(dark)); }
     }

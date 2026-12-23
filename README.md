@@ -2,7 +2,7 @@
 
 An Android app that keeps a person's medical papers in one place. Take a photo of a lab paper, check the numbers, and show the doctor one clear page.
 
-- Everything stays on the phone. The app has no internet permission.
+- Your records stay on the phone. The app uses the internet only to look for new versions of itself on GitHub, and Android blocks every other address.
 - Papers are read on the phone with ML Kit. Always check the numbers against the photo before saving.
 - See what moved closer to or further from normal since the test before.
 - Keep allergies, illnesses, questions for the doctor and home measurements.
@@ -31,18 +31,28 @@ The person and all the results in these pictures are invented.
 
 Download `health-papers.apk` from Releases and open it on a phone with Android 7 or newer. Android asks you to allow installing from this source.
 
+After that the app updates itself. When it opens it looks for a new version, shows what changed and downloads it if you agree. Android then asks you to confirm. Settings also has a button to look for one. The files named `arm64-v8a` and `armeabi-v7a` are smaller copies that the app picks for its phone.
+
 ## Build
 
 Needs Java 17 and the Android SDK (platform 35). Put `sdk.dir=...` in `local.properties`, then run:
 
     ./gradlew :app:assemblePlainRelease
 
-The `plain` version is empty. The `family` version carries records from `release/family/records.zip`, which stays on your own computer: never publish that file or that app.
+The `plain` version is empty. The `family` version carries records from `release/family/records.zip` and photos of medicine boxes from `release/family/boxes`, which stay on your own computer: never publish that file or that app.
 
-An update installs over an older version only if both were signed with the same key.
+An update installs over an older version only if both were signed with the same key. This is the debug key of the computer that builds it (`~/.android/debug.keystore`): keep a copy, because without it no phone can be updated again.
+
+## Publish a new version
+
+Raise `versionCode` and `versionName` in `app/build.gradle`, commit, then run this with one line for each change:
+
+    tools/release.sh "What changed | Ce qui a changé" "Another change | Autre changement"
+
+Phones show these lines under "What's new". The text after `|` is for people who use the app in French.
 
 ## Privacy
 
-Medical records, photos and saved copies must never be added to this repository. `.gitignore` leaves them out.
+Medical records, photos and saved copies must never be added to this repository. `.gitignore` leaves them out. `tools/release.sh` stops if the app it is about to publish carries records.
 
 The app shows what the papers say. It gives no diagnosis.

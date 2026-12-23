@@ -7,16 +7,25 @@ android {
         applicationId "tn.family.healthpapers"
         minSdk 24
         targetSdk 35
-        versionCode 3
-        versionName "1.2"
-        ndk { abiFilters "arm64-v8a", "armeabi-v7a" }
+        versionCode 7
+        versionName "1.6"
     }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
     // "family" carries the records from release/family (never in git); "plain" is empty and safe to share
     flavorDimensions "records"
     productFlavors { plain { dimension "records" }; family { dimension "records" } }
     sourceSets { family { assets.srcDirs += rootProject.file("release/family") } }
-    buildTypes { release { minifyEnabled false; signingConfig signingConfigs.debug } }
+    // One file per phone type for updates, and one that fits them all for a first install
+    splits { abi { enable true; reset(); include "arm64-v8a", "armeabi-v7a"; universalApk true } }
+    buildTypes { release {
+            // R8 drops the code and pictures of the libraries that this app never uses
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"
+            signingConfig signingConfigs.debug
+        } }
+    // The text reader is half the app: packed, it is less than half as big to download
+    packaging { jniLibs { useLegacyPackaging true; excludes += ["lib/x86/**", "lib/x86_64/**"] } }
     lint { checkReleaseBuilds false }
 }
 dependencies {
